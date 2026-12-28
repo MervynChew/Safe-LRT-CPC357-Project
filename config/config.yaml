@@ -1,0 +1,70 @@
+# SAFE-LRT edge vision node configuration
+# One camera, one YOLO pass per frame, two analytics (safety + crowd) on the same detections.
+
+model:
+  weights: Model/v1.pt       # our YOLO11n, fine-tuned to detect computer mice (single class "mouse")
+  imgsz: 640
+  device: null               # null = auto (NVIDIA GPU if available, else CPU)
+  tracker: bytetrack.yaml    # multi-object tracking (stable IDs). null = detection only
+  max_det: 300
+  display_names:             # label shown on screen / snapshots. Prototype: mice stand in for people
+    mouse: person
+
+output:
+  event_log: output/events.jsonl
+  snapshot_dir: output/snapshots   # evidence image on every zone_enter, kept on this laptop (null = off)
+
+mqtt:                              # MQTT stays off until host is the external IP of the VM
+  host: "TODO_VM_EXTERNAL_IP"
+  port: 1883
+  client_id: "safelrt-edge"
+  topic_events: "safelrt/STN01/camera"
+  qos: 1
+
+zones_file: config/zones.json      # written by: python main.py --setup cam1
+
+cameras:
+  - name: cam1
+    url: rtsp://127.0.0.1:8554/cam1   # MediaMTX
+    stale_timeout_s: 3.0              # no new frame for this long -> camera_fault (fail-safe)
+
+    # ---- Platform safety: yellow-line danger zone + track ----
+    safety:
+      enabled: true
+      classes: [mouse]       # prototype: mice = passengers. Real use: [person]
+      anchor: center         # center = object seen from above (mice). Real people, side view: bottom
+      zones:
+        - name: platform
+          type: platform
+          conf: 0.30         # mice score lower than people. Real people: 0.50
+          enter_frames: 4    # consecutive frames with a person before zone_enter
+          exit_frames: 10    # consecutive frames clear before zone_exit
+        - name: track
+          type: track
+          conf: 0.30         # real people: 0.35 (lying / crouching people score lower)
+          enter_frames: 4
+          exit_frames: 10
+          upper_body_rule: false  # real people: true (legs hidden by the platform edge). Not needed for mice
+          max_aspect: 1.8
+
+    # ---- Crowd management: number of people and density (% packed) of zones A and B ----
+    crowd:
+      enabled: true
+      classes: [mouse]       # prototype: computer mice = passengers. Real use: [person]
+      conf: 0.30
+      anchor: center
+      smoothing_frames: 9    # rolling median of the count and the density
+      level_hold_frames: 3   # a new crowd level must hold this many frames (no flapping)
+      hysteresis_pct: 4      # density must fall this far below a threshold to leave a level
+      status_interval_s: 2.0 # crowd_status event; the VM also uses it as the sign of life of the camera
+      announcement:          # spoken when one zone is crowded and another still has space
+        enabled: true
+        repeat_s: 15         # say it again after this long if nothing changed
+        message: "Please move to zone {to}. Do not all stay at zone {from}."
+      zones:                 # density = area covered by people / zone area
+        - name: A
+          busy_pct: 40       # density at which the zone is "busy"
+          crowded_pct: 70    # density at which the zone is "crowded". Same values in the simulator
+        - name: B
+          busy_pct: 40
+          crowded_pct: 70

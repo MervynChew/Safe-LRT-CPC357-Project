@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# model weights: only our own trained model belongs in the repository
+*.pt
+!Model/v1.pt
+
+# runtime output
+output/*
+!output/.gitkeep
