@@ -31,6 +31,7 @@ class EventSink:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         cfg = mqtt_cfg or {}
         self.topic = cfg.get("topic_events", "safelrt/STN01/camera")
+        self.photo_topic = self.topic.rsplit("/", 1)[0] + "/snapshot/"     # + file name
         self.qos = int(cfg.get("qos", 1))
         host = str(cfg.get("host") or "")
         if host and not host.startswith("TODO"):
@@ -46,6 +47,11 @@ class EventSink:
             f.write(line + "\n")
         if self._mqtt is not None:
             self._mqtt.publish(self.topic, line, qos=self.qos)
+
+    def publish_photo(self, name: str, jpg: bytes) -> None:
+        """Sends the picture of an incident to the VM. The dashboard shows it."""
+        if self._mqtt is not None:
+            self._mqtt.publish(self.photo_topic + name, jpg, qos=self.qos)
 
     def close(self) -> None:
         if self._mqtt is not None:
