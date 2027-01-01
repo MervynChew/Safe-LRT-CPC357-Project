@@ -24,6 +24,8 @@ from .stream import StreamReader
 
 log = logging.getLogger("safelrt.pipeline")
 
+PHOTO_QUALITY = 80       # JPEG quality of the copy that is sent to the VM (0-100)
+
 
 class CameraPipeline:
     def __init__(self, cam_cfg: dict, model_cfg: dict, cam_zones: dict, sink: EventSink, snapshot_dir,
@@ -133,12 +135,12 @@ class CameraPipeline:
                 ev["snapshot"] = self._save_snapshot(ev["zone"])
             elif ev["event"] == "crowd_announcement":
                 self.speaker.say(ev["message"])
-            self.sink.publish(ev)
+            self.sink.publish({"event": ev["event"], "ts": ev["ts"], "camera_id": self.name, **ev})
 
     def _save_snapshot(self, zone: str):
-        """Saves the current view on this laptop. Returns the file name, or None if that failed.
+        """Saves the current view on this laptop and sends a smaller copy to the VM.
 
-        The picture itself is not sent anywhere yet. Sending it by MQTT is an optional later step.
+        Returns the file name, or None if it could not be saved.
         """
         if self.snapshot_dir is None or self.vis is None:
             return None
@@ -146,6 +148,9 @@ class CameraPipeline:
         try:
             self.snapshot_dir.mkdir(parents=True, exist_ok=True)
             if cv2.imwrite(str(self.snapshot_dir / name), self.vis):
+                ok, jpg = cv2.imencode(".jpg", self.vis, [cv2.IMWRITE_JPEG_QUALITY, PHOTO_QUALITY])
+                if ok:
+                    self.sink.publish_photo(name, jpg.tobytes())
                 return name
         except (OSError, cv2.error) as e:
             log.warning("snapshot error: %s", e)
