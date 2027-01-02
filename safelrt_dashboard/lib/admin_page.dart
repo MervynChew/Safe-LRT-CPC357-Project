@@ -1,4 +1,4 @@
-// The page for the station staff: live status, alerts, forecast, daily report, incidents, trends and downtime.
+// Staff page with the live status, alerts, forecast, daily report and safety trends
 
 import 'dart:async';
 
@@ -9,7 +9,7 @@ import 'alert.dart';
 import 'fastapi_service.dart' as api;
 import 'widgets.dart';
 
-const int firstIncidents = 8; // rows shown before "Show more" is pressed
+const int firstIncidents = 8; // number of rows before clicking Show more
 const int firstDowntimes = 5;
 const int moreRows = 10;
 
@@ -19,10 +19,10 @@ const List<String> months = [
 
 String twoDigits(int number) => '$number'.padLeft(2, '0');
 
-/// 2026-12-29, for the server
+// Date format for FastAPI, such as 2026-12-29
 String serverDate(DateTime date) => '${date.year}-${twoDigits(date.month)}-${twoDigits(date.day)}';
 
-/// 29 Dec 2026, for the page
+// Date format shown on the website, such as 29 Dec 2026
 String niceDate(DateTime date) => '${date.day} ${months[date.month - 1]} ${date.year}';
 
 class AdminPage extends StatefulWidget {
@@ -37,15 +37,15 @@ class _AdminPageState extends State<AdminPage> {
   bool _connected = true;
   bool _loadingLive = false;
 
-  Map<String, dynamic>? _openAlert; // the alert that covers the page now
-  String? _seenAlert; // the last alert where "I have seen this" was pressed
+  Map<String, dynamic>? _openAlert; // alert that is shown now
+  String? _seenAlert; // last alert that the staff has seen
 
   Map<String, dynamic>? _forecastData;
-  String _forecastTime = 'Now'; // or a chosen time like 18:00
-  Map<String, dynamic>? _trends; // key findings and heatmap of the chosen dates
+  String _forecastTime = 'Now'; // Now or a chosen time such as 18:00
+  Map<String, dynamic>? _trends; // key findings and heatmap
   DateTime _from = DateUtils.addDaysToDate(DateUtils.dateOnly(DateTime.now()), -5);
   DateTime _to = DateUtils.dateOnly(DateTime.now());
-  Map<String, dynamic>? _day; // everything of the chosen date
+  Map<String, dynamic>? _day; // daily report of the chosen date
   DateTime _date = DateUtils.dateOnly(DateTime.now());
   String _severity = 'All';
   int _incidentRows = firstIncidents;
@@ -78,7 +78,7 @@ class _AdminPageState extends State<AdminPage> {
     super.dispose();
   }
 
-  // ---------- Load the data ----------
+  // Get the data from FastAPI
 
   Future<void> _loadLive() async {
     if (_loadingLive) return;
@@ -109,7 +109,7 @@ class _AdminPageState extends State<AdminPage> {
     } on api.LoginNeeded {
       _leave();
     } catch (error) {
-      // Keep the old data. The live status already shows when there is no connection.
+      // Keep the old data if the request failed
     }
   }
 
@@ -121,7 +121,7 @@ class _AdminPageState extends State<AdminPage> {
     } on api.LoginNeeded {
       _leave();
     } catch (error) {
-      // Keep the old data.
+      // Keep the old data if the request failed
     }
   }
 
@@ -134,23 +134,23 @@ class _AdminPageState extends State<AdminPage> {
     } on api.LoginNeeded {
       _leave();
     } catch (error) {
-      // Keep the old data.
+      // Keep the old data if the request failed
     }
   }
 
-  /// Back to the passenger page.
+  // Go back to the passenger page
   void _leave() {
     if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
   }
 
-  // ---------- Alerts ----------
+  // Alerts
 
   void _checkAlert(Map<String, dynamic>? alert) {
     final collisionIsOpen = _openAlert?['type'] == 'collision';
     if (alert != null && alert['id'] != _seenAlert) {
       if (!collisionIsOpen || alert['type'] == 'collision') _openAlert = alert;
     } else if (!collisionIsOpen) {
-      _openAlert = null; // nobody is on the track any more. A possible collision stays until the button is pressed
+      _openAlert = null; // close it when the person has left the track
     }
   }
 
@@ -186,9 +186,9 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  // ---------- Live status ----------
+  // Live status
 
-  /// The box becomes red or yellow when something is wrong there.
+  // The box turns red or yellow when there is a problem
   Widget _statusBox(String name, String value, {Color? alert, Color? background, Color? light}) {
     return BorderBox(
       padding: 14,
@@ -210,7 +210,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  /// Small mark: green = online, red = offline.
+  // Green is online and red is offline
   Widget _device(String name, bool? online) {
     final offline = online == false;
     return Container(
@@ -249,7 +249,7 @@ class _AdminPageState extends State<AdminPage> {
     final onTrack = cameraOk ? live['track_count'] as num? : null;
     final onYellow = cameraOk ? live['platform_count'] as num? : null;
     final trackAlert = (onTrack ?? 0) > 0;
-    // People cross the yellow zone to board, so it is only a warning when no train is at the platform
+    // Passengers need to cross the yellow zone to board, so no warning when the train is at the platform
     final yellowAlert = (onYellow ?? 0) > 0 && live['train_state'] != 'at_platform';
     const lights = {'red': alertColor, 'yellow': yellowZoneColor, 'green': goodColor};
 
@@ -328,7 +328,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  // ---------- Next hour forecast ----------
+  // Forecast
 
   Color? _levelColor(String level) {
     if (level == 'crowded' || level == 'high') return alertColor;
@@ -336,7 +336,7 @@ class _AdminPageState extends State<AdminPage> {
     return null;
   }
 
-  /// Low, medium and high risk as three blocks.
+  // Show the risk level with 3 blocks
   Widget _riskBlocks(String level) {
     final filled = level == 'high' ? 3 : (level == 'medium' ? 2 : 1);
     return Row(
@@ -421,7 +421,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  /// One suggestion for the whole forecast: grey = normal, yellow = pay attention, red = very busy.
+  // Grey is normal, yellow needs attention and red is crowded
   Widget _suggestion(Map<String, dynamic> suggestion) {
     final color = _levelColor(suggestion['level'] as String);
     final red = color == alertColor;
@@ -446,7 +446,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  // ---------- Safety trends: key findings and heatmap ----------
+  // Safety trends
 
   Future<void> _chooseRange({required bool start}) async {
     final chosen = await showDatePicker(
@@ -550,7 +550,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  // ---------- Heatmap ----------
+  // Heatmap of the incidents
 
   static Color _heatColor(int count) {
     if (count == 0) return const Color(0xFFF3F3F3);
@@ -640,7 +640,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  // ---------- Daily report ----------
+  // Daily report
 
   Future<void> _chooseDate() async {
     final today = DateUtils.dateOnly(DateTime.now());
@@ -682,7 +682,7 @@ class _AdminPageState extends State<AdminPage> {
 
   List<FlSpot> _crowdSpots(Map<String, dynamic> day, String zone) {
     final values = day['crowd'][zone] as List<dynamic>;
-    final step = day['crowd']['step'] as num; // minutes between two points
+    final step = day['crowd']['step'] as num; // minutes between 2 points
     return [
       for (int i = 0; i < values.length; i++)
         values[i] == null ? FlSpot.nullSpot : FlSpot((i + 0.5) * step / 60, (values[i] as num).toDouble()),
@@ -703,7 +703,6 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  /// Everything of the chosen date.
   Widget _dailyReport(Map<String, dynamic>? day) {
     return Section(
       title: 'Daily report',
@@ -774,7 +773,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  // ---------- Tables ----------
+  // Tables for the incidents and device downtime
 
   Widget _table(
     List<String> titles,
@@ -827,7 +826,7 @@ class _AdminPageState extends State<AdminPage> {
     return Colors.white;
   }
 
-  /// Critical = red, serious = yellow, normal = plain.
+  // Critical is red, serious is yellow and normal has no colour
   Widget _severityMark(dynamic incident) {
     final severity = nice(incident['severity'] as String);
     if (incident['severity'] == 'normal') return Text(severity, style: normalStyle);
@@ -941,8 +940,6 @@ class _AdminPageState extends State<AdminPage> {
         _showing(shown.length, all.length, () => setState(() => _downtimeRows += moreRows)),
     ];
   }
-
-  // ---------- The page ----------
 
   Widget _labelled(String label, Widget control) {
     return Row(

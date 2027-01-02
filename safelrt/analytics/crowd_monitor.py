@@ -1,23 +1,7 @@
-"""Crowd analytic: people and density per zone, crowd level and passenger guidance.
-
-Detection logic
----------------
-* Each detection (class from config, e.g. "mouse" for the prototype or "person")
-  is counted in at most one zone, by its anchor point ("center" for a top-down view).
-* Density ("how packed"): area of the zone covered by the boxes of the objects
-  counted in it / area of the zone, in %. Overlaps count once, so it is 0..100.
-* Smoothing: rolling MEDIAN of count and density over `smoothing_frames` frames (a
-  single missed or spurious detection cannot change them).
-* Level (normal / busy / crowded) comes from the density. A new level must persist
-  for `level_hold_frames` frames, and the density must fall `hysteresis_pct` below a
-  threshold to leave a level, so levels don't flap at a threshold.
-* crowd_status: counts, densities and levels every `status_interval_s` seconds. It is also
-  the sign of life of the camera, so it is not sent while the camera does not work.
-* Guidance: "Direct passengers from A to B" when one zone is crowded and another
-  still has space; "deploy staff" when every zone is crowded.
-* Announcement: the same guidance spoken to the passengers, repeated every
-  `repeat_s` seconds while it applies. The pipeline plays the event's `message`.
-"""
+# Crowd monitor for Zone A and Zone B
+# Each person is only counted in 1 zone, and the crowd level is based on how much of the zone is covered
+# The median of the last few frames is used so that 1 wrong detection will not affect the result
+# When one zone is crowded while the other still has space, a voice announcement will be played
 
 import logging
 import statistics
@@ -45,23 +29,22 @@ class CrowdZone:
     window: int = 9
     hold_frames: int = 3
 
-    raw: deque = field(default_factory=deque)        # (count, density) per frame
+    raw: deque = field(default_factory=deque)  # count and density of the last few frames
     count: int = 0
-    density: float = 0.0                             # % of the zone area that is covered
+    density: float = 0.0  # % of the zone that is covered
     level: str = "normal"
     fault: bool = False
     _pending: str = ""
     _pending_n: int = 0
 
+    # The density needs to drop a bit more before the level goes down, so that it does not keep changing
     def level_for(self, density: float) -> str:
-        """Level for a density. Thresholds already reached are `hysteresis_pct` easier to keep."""
         current = LEVELS.index(self.level)
         crowded_at = self.crowded_pct - (self.hysteresis_pct if current >= 2 else 0)
         busy_at = self.busy_pct - (self.hysteresis_pct if current >= 1 else 0)
         return "crowded" if density >= crowded_at else ("busy" if density >= busy_at else "normal")
 
     def update(self, raw_count: int, raw_density: float) -> None:
-        """Feed one frame."""
         self.raw.append((raw_count, raw_density))
         while len(self.raw) > self.window:
             self.raw.popleft()
@@ -81,8 +64,8 @@ class CrowdZone:
             self._pending, self._pending_n = "", 0
 
 
+# Find the crowded zones and the emptiest zone, None if nobody needs to move
 def redirect(zones):
-    """(crowded zones, least packed zone that still has space), or None if nobody should move."""
     live = [z for z in zones if not z.fault]
     crowded = sorted((z for z in live if z.level == "crowded"), key=lambda z: -z.density)
     space = [z for z in live if z.level != "crowded"]
@@ -115,7 +98,7 @@ class CrowdMonitor(Analytic):
         self.announce = bool(ann) and ann.get("enabled", True)
         self.repeat_s = float(ann.get("repeat_s", 15.0))
         self.message = str(ann.get("message", DEFAULT_MESSAGE))
-        self._announced = {}                         # (from, to) -> t of the last announcement
+        self._announced = {}  # time of the last announcement
         self.zones = []
         for zc in cfg.get("zones", []):
             pts = polys.get(zc["name"])
@@ -161,14 +144,14 @@ class CrowdMonitor(Analytic):
         for z in self.zones:
             dets = assigned[z.name]
             z.update(len(dets), z.poly.coverage_pct([(d.x1, d.y1, d.x2, d.y2) for d in dets], w, h))
-        self.advice = recommend(self.zones)          # after every zone is up to date
+        self.advice = recommend(self.zones)
         return self._announcement(t)
 
     def _announcement(self, t: float) -> list:
         move = redirect(self.zones) if self.announce else None
         if not move:
             return []
-        src, dst = move[0][0].name, move[1].name     # most packed zone -> least packed zone
+        src, dst = move[0][0].name, move[1].name  # from the most crowded zone to the emptiest zone
         last = self._announced.get((src, dst))
         if last is not None and t - last < self.repeat_s:
             return []
@@ -193,7 +176,7 @@ class CrowdMonitor(Analytic):
     def set_fault(self, fault: bool) -> None:
         for z in self.zones:
             z.fault = fault
-            z.raw.clear()                            # do not mix frames from before and after the gap
+            z.raw.clear()  # clear the old frames after the camera is disconnected
         self._last_assigned = {}
         self.advice = recommend(self.zones)
 

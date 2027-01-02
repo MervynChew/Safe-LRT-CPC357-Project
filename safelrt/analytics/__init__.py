@@ -1,10 +1,10 @@
-"""Analytics modules. Add a new analytic by subclassing Analytic and registering it here."""
+# The 2 monitors used in this project, safety and crowd
 
 from .base import Analytic
 from .crowd_monitor import CrowdMonitor
 from .safety_monitor import SafetyMonitor
 
-# config key -> class. The pipeline builds every analytic whose section is enabled.
+# The names must be the same as in config.yaml
 REGISTRY = {
     "safety": SafetyMonitor,
     "crowd": CrowdMonitor,

@@ -1,9 +1,5 @@
-"""Shared object detector (YOLO) with optional multi-object tracking (ByteTrack).
-
-One detector per camera runs ONE inference per frame for the union of classes
-that all analytics on that camera need. Each analytic then filters the shared
-detection list by its own classes and confidence.
-"""
+# Detect the people with YOLO11n and track them with ByteTrack
+# It only runs once for each frame, then both monitors share the same result
 
 import logging
 from dataclasses import dataclass
@@ -22,7 +18,7 @@ class Detection:
     y2: float
     conf: float
     cls_name: str
-    track_id: Optional[int] = None    # stable ID across frames when tracking is on
+    track_id: Optional[int] = None  # ID from ByteTrack
 
     @property
     def width(self) -> float:
@@ -40,15 +36,15 @@ class Detection:
     def center(self):
         return ((self.x1 + self.x2) / 2.0, (self.y1 + self.y2) / 2.0)
 
+    # Point used to check the zone, bottom is the feet and center is the middle of the box
     def anchor(self, mode: str):
-        """'bottom' = feet of a person (side view); 'center' = object seen from above."""
         return self.center if mode == "center" else self.bottom_center
 
 
 class Detector:
     def __init__(self, weights: str, class_names: Iterable[str], imgsz: int = 640,
                  device=None, tracker: Optional[str] = "bytetrack.yaml", max_det: int = 300):
-        from ultralytics import YOLO   # imported lazily: zone setup does not need torch
+        from ultralytics import YOLO  # import here because the zone setup does not need it
 
         self.model = YOLO(weights)
         name_to_id = {v: k for k, v in self.model.names.items()}
@@ -66,7 +62,7 @@ class Detector:
     def __call__(self, frame, conf: float) -> list:
         kwargs = dict(classes=self.class_ids, conf=conf, imgsz=self.imgsz, device=self.device,
                       max_det=self.max_det, agnostic_nms=True, verbose=False)
-        # agnostic_nms: one physical object never counts twice as two classes (e.g. mouse + remote)
+        # agnostic_nms is used so that the same object is not counted twice
         if self.tracker:
             res = self.model.track(frame, persist=True, tracker=self.tracker, **kwargs)[0]
         else:

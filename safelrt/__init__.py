@@ -1,3 +1,3 @@
-"""SAFE-LRT edge vision node: platform safety and crowd analytics from one camera."""
+# Camera program of SafeLRT
 
 __version__ = "1.0.0"

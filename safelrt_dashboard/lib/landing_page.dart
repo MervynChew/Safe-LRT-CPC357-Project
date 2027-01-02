@@ -1,4 +1,4 @@
-// The page for passengers. No login needed.
+// Passenger page, no login needed
 
 import 'dart:async';
 
@@ -18,8 +18,8 @@ class PassengerPage extends StatefulWidget {
 }
 
 class _PassengerPageState extends State<PassengerPage> {
-  Map<String, dynamic>? _now; // the crowd at this moment
-  Map<String, dynamic>? _usual; // the average of the last days
+  Map<String, dynamic>? _now; // current crowd
+  Map<String, dynamic>? _usual; // usual crowd of the previous days
   bool _connected = true;
   bool _loadingNow = false;
   bool _loadingUsual = false;
@@ -68,7 +68,7 @@ class _PassengerPageState extends State<PassengerPage> {
       final data = await api.getData('/api/public/usual');
       if (mounted) setState(() => _usual = data);
     } catch (error) {
-      // Keep the old chart. The headline already shows when there is no connection.
+      // Keep the old graph if the request failed
     } finally {
       _loadingUsual = false;
     }

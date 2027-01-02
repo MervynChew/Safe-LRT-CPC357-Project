@@ -1,4 +1,4 @@
-"""Configuration loading and validation."""
+# Load and check config.yaml
 
 import json
 from pathlib import Path
@@ -52,8 +52,8 @@ def validate(cfg: dict) -> None:
             raise ConfigError(f"camera '{name}': zone names must be unique, duplicated: {sorted(dupes)}")
 
 
+# Get the monitors that are enabled for this camera
 def enabled_sections(cam: dict) -> dict:
-    """{analytic_key: section_cfg} for the analytics switched on for this camera."""
     return {k: cam[k] for k in REGISTRY if cam.get(k) and cam[k].get("enabled", True)}
 
 
@@ -62,8 +62,8 @@ def resolve(root: Path, p) -> Path:
     return p if p.is_absolute() else (root / p)
 
 
+# The points of each zone are saved between 0 and 1
 def load_zones(path: Path) -> dict:
-    """{camera: {zone_name: [[x, y], ...]}} in normalised coordinates."""
     path = Path(path)
     if not path.exists():
         return {}

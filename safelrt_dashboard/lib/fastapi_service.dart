@@ -1,20 +1,20 @@
-// Gets the data from the FastAPI server on the VM.
+// Get the data from FastAPI on the VM
 
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
-// Change this to the external IP of your VM. It changes when the VM is stopped and started again.
+// Change this to the external IP of your VM
 const String serverUrl = 'http://TODO_VM_EXTERNAL_IP:8000';
 
 const Duration _timeLimit = Duration(seconds: 20);
 
-String? _token; // given by the server after login, sent with every admin request
+String? _token; // get this after login, then send it with every staff request
 
 bool get isLoggedIn => _token != null;
 
-/// The server does not accept the login any more, for example after it was restarted.
+// Need to login again, such as after FastAPI is restarted
 class LoginNeeded implements Exception {}
 
 Map<String, String> get _headers => {if (_token != null) 'Authorization': 'Bearer $_token'};
@@ -41,7 +41,7 @@ Future<Uint8List> getPhoto(String name) async {
   return response.bodyBytes;
 }
 
-/// Returns false when the user name or password is wrong.
+// Return false if the user name or password is wrong
 Future<bool> login(String username, String password) async {
   final response = await http
       .post(

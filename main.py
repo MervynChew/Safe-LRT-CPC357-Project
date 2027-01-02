@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""SAFE-LRT edge vision node - entry point.
-
-    python main.py --setup cam1            draw all zones of camera cam1 (safety + crowd)
-    python main.py                         run every enabled analytic, with live view
-    python main.py --headless              run without windows
-    python main.py --source cam1=0         test with the laptop webcam (or a video file)
-"""
+# SafeLRT - camera program that runs on the laptop
+# python main.py --setup cam1      draw the zones
+# python main.py                   run with the live view
+# python main.py --headless        run without the window
+# python main.py --source cam1=0   test with the laptop webcam
 
 import argparse
 import logging

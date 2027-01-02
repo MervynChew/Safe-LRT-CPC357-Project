@@ -1,12 +1,6 @@
-"""
-SAFE-LRT - REST API for the dashboard (FastAPI)
-
-Runs on the GCP VM next to safelrt_vm.py. It only reads MongoDB and sends the data
-to the Flutter dashboard as JSON. It never changes the database.
-
-Run:   python3 safelrt-fastapi.py
-Stop:  Ctrl + C
-"""
+# SafeLRT - FastAPI server for the dashboard
+# It only reads the data from MongoDB and sends it to the Flutter website, nothing in the database is changed
+# Run: python3 safelrt-fastapi.py, press Ctrl + C to stop
 
 import getpass
 import hashlib
@@ -24,34 +18,34 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-# ---------- Settings ----------
+# Settings
 MONGO_URI = "mongodb://localhost:27017/"
 DB_NAME = "safelrt"
 PORT = 8000
-DASHBOARD_URLS = ["http://localhost:8080", "http://127.0.0.1:8080"]     # where the Flutter website runs
+DASHBOARD_URLS = ["http://localhost:8080", "http://127.0.0.1:8080"]  # only accept the requests from the Flutter website
 
 SNAPSHOT_DIR = Path.home() / "safelrt" / "snapshots"
-PASSWORD_FILE = Path.home() / ".safelrt_admin"      # made at the first start. Never put it on GitHub
+PASSWORD_FILE = Path.home() / ".safelrt_admin"  # created on the first run, do not push to GitHub
 ADMIN_USER = "admin"
 
-DAYS = 5                       # days before today used for the passenger chart and the forecast
-SLOT_MINUTES = 15              # passenger chart: one point every 15 minutes
-REPORT_MINUTES = 5             # admin crowd chart: one point every 5 minutes
-EMA_ALPHA = 0.2                # then smoothed with EMA, same as Lab Sheet 8
-OFFLINE_S = 10                 # live_state older than 10 s = the VM program is not running
-COLLISION_SECONDS = 5          # same as in safelrt_vm.py
+DAYS = 5  # number of previous days used for the usual crowd and forecast
+SLOT_MINUTES = 15  # 1 point for every 15 minutes in the passenger graph
+REPORT_MINUTES = 5  # 1 point for every 5 minutes in the daily report graph
+EMA_ALPHA = 0.2  # smoothing factor, same as Lab Sheet 8
+OFFLINE_S = 10  # safelrt_vm.py is not running if there is no update for 10s
+COLLISION_SECONDS = 5  # same as safelrt_vm.py
 
-# Next hour forecast
-BUSY, CROWDED = 40, 70         # crowd in %, same as in safelrt_vm.py
-MEDIUM_RISK, HIGH_RISK = 1, 3  # usual number of incidents in the next hour
+# Limits for the forecast
+BUSY, CROWDED = 40, 70  # in %, same as the camera config
+MEDIUM_RISK, HIGH_RISK = 1, 3  # average number of incidents in that hour
 
-# Key findings: a card gets a colour when it reaches these limits
-MIN_INCIDENTS = 10             # with fewer incidents, a percentage says nothing
-NO_TRAIN_LIMIT = 50            # % of the incidents that happen when no train is coming
-PEAK_LIMIT = 25                # % of the incidents that happen in the same 2 hours
-TRACK_LIMIT = 1                # people on the track
-ZONE_LIMIT = 25                # % more people in one zone than in the other
-DOWNTIME_LIMIT_S = 600         # a device was offline for 10 minutes or more in total
+# Limits to highlight the key findings
+MIN_INCIDENTS = 10  # the percentage is not meaningful if there are too few incidents
+NO_TRAIN_LIMIT = 50  # % of incidents when there is no train
+PEAK_LIMIT = 25  # % of incidents within the same 2 hours
+TRACK_LIMIT = 1  # number of track incidents
+ZONE_LIMIT = 25  # % difference between the 2 zones
+DOWNTIME_LIMIT_S = 600  # 10 minutes
 
 MALAYSIA = timezone(timedelta(hours=8))
 
@@ -67,7 +61,6 @@ app.add_middleware(
 )
 
 
-# ---------- Small helpers ----------
 def now():
     return datetime.now(MALAYSIA)
 
@@ -76,8 +69,8 @@ def midnight(day):
     return day.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+# MongoDB stores the time in UTC, so convert it to Malaysia time
 def local(time_):
-    """MongoDB gives UTC. The dashboard shows Malaysia time."""
     return time_.astimezone(MALAYSIA)
 
 
@@ -105,17 +98,13 @@ def read_date(text):
         raise HTTPException(status_code=400, detail="date must look like 2026-12-29")
 
 
-# ---------- Crowd: averages of every minute ----------
+# Average crowd of every minute for 1 day
+# It remembers the last reading, so only the new readings are read next time
 class DayCrowd:
-    """Adds up the crowd readings of one day for every minute.
-
-    It remembers the last reading it has seen, so the next request only reads the new ones.
-    """
-
     def __init__(self, day):
         self.start, self.end = day, day + timedelta(days=1)
         self.last = None
-        self.minutes = {}              # minute of the day -> [number of readings, sum of A, sum of B]
+        self.minutes = {}  # minute: [number of readings, total of A, total of B]
 
     def update(self):
         condition = {"$gt": self.last, "$lt": self.end} if self.last else {"$gte": self.start, "$lt": self.end}
@@ -130,8 +119,8 @@ class DayCrowd:
             total[1] += row["a_density"]
             total[2] += row["b_density"]
 
+    # Return the average of Zone A and Zone B for each minute
     def averages(self):
-        """{minute: (average of A, average of B)}"""
         return {minute: (a / count, b / count) for minute, (count, a, b) in self.minutes.items()}
 
 
@@ -139,6 +128,7 @@ crowd_days = {}
 crowd_lock = threading.Lock()
 
 
+# Get the crowd of 1 day, and remove those older than 30 days from the memory
 def crowd_of(day):
     with crowd_lock:
         for old in [d for d in crowd_days if d < midnight(now()) - timedelta(days=30)]:
@@ -148,14 +138,14 @@ def crowd_of(day):
         return crowd.averages()
 
 
+# Get the previous 5 days that have data
 def last_days():
-    """The last 5 days before today, only the ones with data."""
     today = midnight(now())
     return [day for day in (today - timedelta(days=n) for n in range(DAYS, 0, -1)) if crowd_of(day)]
 
 
+# Smooth the graph with EMA (Lab Sheet 8), it starts again after a gap with no data
 def smooth(values, alpha=EMA_ALPHA):
-    """Exponential Moving Average (Lab Sheet 8). None = no data: the line breaks and the EMA starts again."""
     result, previous = [], None
     for value in values:
         if value is None:
@@ -168,7 +158,7 @@ def smooth(values, alpha=EMA_ALPHA):
     return result
 
 
-# ---------- Passenger page: no login ----------
+# Passenger page (no login needed)
 def is_running(live):
     return bool(live) and (now() - live["updated_at"]).total_seconds() <= OFFLINE_S
 
@@ -198,9 +188,9 @@ def public_now():
     }
 
 
+# Usual crowd for each time of the day, based on the average of the previous days
 @app.get("/api/public/usual")
 def public_usual():
-    """Average of the last days by time of day. Every day is averaged first, so every day counts the same."""
     today = midnight(now())
     slots = {}
     days = last_days()
@@ -211,23 +201,24 @@ def public_usual():
         for slot, values in day_slots.items():
             slots.setdefault(slot, []).append((average([v[0] for v in values]), average([v[1] for v in values])))
     return {
-        "days": len(days),                                                      # days that really have data
-        "now": round((now() - today).total_seconds() / 3600, 3),              # hour of the day for the "Now" line
+        "days": len(days),  # number of days with data
+        "now": round((now() - today).total_seconds() / 3600, 3),  # position of the Now line in the graph
         "points": [{"hour": slot * SLOT_MINUTES / 60, "a": average([v[0] for v in values]),
                     "b": average([v[1] for v in values])} for slot, values in sorted(slots.items())],
     }
 
 
-# ---------- Login ----------
-tokens = set()             # given out after a correct login. Empty again when this program restarts
+# Login
+tokens = set()  # cleared when the program restarts, so the staff need to login again
 
 
+# Hash the password with salt so that the real password is not saved
 def password_hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
 
 
+# Ask for the admin password on the first run
 def make_password():
-    """Asks for the admin password at the first start and saves only its hash."""
     print("First start: choose the password for the admin page (user name: admin).")
     while True:
         password = getpass.getpass("New admin password (at least 8 characters, it stays hidden): ")
@@ -253,13 +244,14 @@ def login(data: Login):
     salt, saved = PASSWORD_FILE.read_text().split()
     correct = secrets.compare_digest(password_hash(data.password, salt), saved)
     if data.username != ADMIN_USER or not correct:
-        time.sleep(1)                                    # makes guessing slow
+        time.sleep(1)  # to slow down password guessing
         raise HTTPException(status_code=401, detail="Wrong user name or password")
     token = secrets.token_urlsafe(32)
     tokens.add(token)
     return {"token": token}
 
 
+# Check the token for every request from the staff page
 def admin_only(authorization: str = Header(default="")):
     if authorization[:7] != "Bearer " or authorization[7:] not in tokens:
         raise HTTPException(status_code=401, detail="Please log in")
@@ -271,7 +263,7 @@ def logout(authorization: str = Header(default="")):
     return {"ok": True}
 
 
-# ---------- Admin page: live status and alerts ----------
+# Staff page: live status and alerts
 @app.get("/api/admin/live", dependencies=[Depends(admin_only)])
 def admin_live():
     live = db.live_state.find_one({"_id": "live"})
@@ -308,16 +300,17 @@ def admin_live():
     }
 
 
-# ---------- Admin page: next hour forecast ----------
+# Staff page: forecast
+
+# Average crowd between 2 times in a day
 def crowd_between(day, first_minute, last_minute):
-    """Average crowd of Zone A and Zone B between two minutes of the day, or None without data."""
     crowd = crowd_of(day)
     rows = [crowd[m] for m in range(max(first_minute, 0), last_minute) if m in crowd]
     return [sum(r[zone] for r in rows) / len(rows) for zone in (0, 1)] if rows else None
 
 
+# Average crowd at the same time for all the given days
 def usual_crowd(days, first_minute, last_minute):
-    """The same time of the day, averaged over these days."""
     rows = [r for r in (crowd_between(day, first_minute, last_minute) for day in days) if r]
     return [sum(r[zone] for r in rows) / len(rows) for zone in (0, 1)] if rows else None
 
@@ -330,8 +323,8 @@ def join(words):
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
+# Give 1 suggestion only, extra staff is only mentioned when a zone is crowded
 def suggestion(levels, risk):
-    """One suggestion for the whole forecast. Staff is only mentioned when a zone is crowded."""
     reasons = [f"{name} may be {level}" for name, level in levels.items() if level != "normal"]
     places = [name for name, level in levels.items() if level != "normal"]
     if risk != "low":
@@ -346,11 +339,9 @@ def suggestion(levels, risk):
     return {"level": "busy", "text": text}
 
 
+# Forecast the next 60 minutes based on the usual crowd at the same time
+# If the staff did not choose a time, it is also adjusted with the crowd in the last 30 minutes
 def next_hour(days, last_incidents, chosen=None):
-    """Forecast for 60 minutes: the usual crowd at this time, corrected with the last 30 minutes.
-
-    With a chosen time there are no last 30 minutes, so it is only the usual crowd.
-    """
     time_ = chosen or now()
     minute = time_.hour * 60 + time_.minute
     usual = usual_crowd(days, minute, minute + 60)
@@ -362,10 +353,11 @@ def next_hour(days, last_incidents, chosen=None):
     for zone in (0, 1):
         change = 1
         if recent and usual_recent and usual_recent[zone] >= 5:
-            change = min(max(recent[zone] / usual_recent[zone], 0.5), 2)       # at most half or double
+            change = min(max(recent[zone] / usual_recent[zone], 0.5), 2)  # limit the change between half and double
         values.append(min(round(usual[zone] * change), 100))
 
     starts = [local(r["start_time"]) for r in last_incidents]
+    # Average number of incidents in the same hour of the previous days
     in_that_hour = sum(minute <= t.hour * 60 + t.minute < minute + 60 for t in starts) / len(days)
     risk = "high" if in_that_hour >= HIGH_RISK else "medium" if in_that_hour >= MEDIUM_RISK else "low"
     zones = [{"name": name, "density": value, "level": crowd_level(value)}
@@ -378,9 +370,9 @@ def next_hour(days, last_incidents, chosen=None):
     }
 
 
+# time is empty for now, or a chosen time such as 18:00
 @app.get("/api/admin/forecast", dependencies=[Depends(admin_only)])
 def admin_forecast(time: str = ""):
-    """time: empty = from now, or a time like 18:00 to look at another hour of the day."""
     chosen = None
     if time:
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
@@ -393,7 +385,7 @@ def admin_forecast(time: str = ""):
     return {"days": len(days), "forecast": next_hour(days, incidents, chosen) if days else None}
 
 
-# ---------- Admin page: key findings and heatmap of a date range ----------
+# Staff page: key findings and heatmap
 def track_card(incidents):
     count = sum(r["zone"] == "track" for r in incidents)
     return {"title": "Track incidents", "value": str(count), "text": "time a person was on the track" if count == 1 else "times a person was on the track",
@@ -448,12 +440,11 @@ def downtime_card(first, end, has_data):
 
 @app.get("/api/admin/trends", dependencies=[Depends(admin_only)])
 def admin_trends(start: str, end: str):
-    """Both dates are included."""
     first, last = read_date(start), read_date(end)
     if not 0 <= (last - first).days < 60:
         raise HTTPException(status_code=400, detail="Choose 1 to 60 days")
     today = midnight(now())
-    all_days = [last - timedelta(days=n) for n in range((last - first).days + 1)]           # newest first
+    all_days = [last - timedelta(days=n) for n in range((last - first).days + 1)]  # latest day first
     after = last + timedelta(days=1)
     incidents = list(db.safety_incidents.find({"start_time": {"$gte": first, "$lt": after}},
                                               {"start_time": 1, "zone": 1, "train_state": 1}))
@@ -478,9 +469,10 @@ def admin_trends(start: str, end: str):
     }
 
 
-# ---------- Admin page: everything of one date ----------
+# Staff page: daily report
+
+# Check whether the person was on the track when the train reached, or left within 5s before that
 def is_possible_collision(incident, arrivals):
-    """On the track when the train arrived, or up to 5 s before."""
     if incident["zone"] != "track":
         return False
     end = incident.get("end_time")
@@ -492,8 +484,8 @@ def has_photo(name):
     return bool(name) and (SNAPSHOT_DIR / name).is_file()
 
 
+# Show the date also if it is on another day
 def day_or_clock(time_, start, end):
-    """Only the time, or also the date when it was on another day."""
     return clock(time_) if start <= time_ < end else local(time_).strftime("%d %b %H:%M:%S")
 
 
@@ -526,7 +518,7 @@ def admin_day(date: str):
     averages = crowd_of(start)
     groups = [[averages[m] for m in range(first, first + REPORT_MINUTES) if m in averages]
               for first in range(0, max(averages) + 1, REPORT_MINUTES)] if averages else []
-    crowd = {"step": REPORT_MINUTES,                       # None = no data
+    crowd = {"step": REPORT_MINUTES,  # None means no data
              "a": smooth([sum(v[0] for v in group) / len(group) if group else None for group in groups]),
              "b": smooth([sum(v[1] for v in group) / len(group) if group else None for group in groups])}
 
@@ -555,11 +547,10 @@ def admin_photo(name: str):
     return FileResponse(SNAPSHOT_DIR / name, media_type="image/jpeg")
 
 
-# ---------- Start ----------
 if __name__ == "__main__":
     if not PASSWORD_FILE.exists():
         make_password()
-    # The first passenger page needs 5 days of readings: load them now, so the page opens fast
+    # Load the data of the previous days first so that the passenger page opens faster
     threading.Thread(target=public_usual, daemon=True).start()
     try:
         uvicorn.run(app, host="0.0.0.0", port=PORT, access_log=False)

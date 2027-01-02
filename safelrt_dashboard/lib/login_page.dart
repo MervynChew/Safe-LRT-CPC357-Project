@@ -1,4 +1,4 @@
-// Login of the station staff.
+// Login page for the station staff
 
 import 'package:material_ui/material_ui.dart';
 
