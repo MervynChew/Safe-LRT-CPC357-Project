@@ -1,21 +1,7 @@
-"""Platform safety analytic: yellow-line danger zone + track zone.
-
-Detection logic
----------------
-* Platform zone: a person counts if their anchor point (feet = bottom-centre of
-  the box for a side view) is inside the zone.
-* Track zone (checked first, and it wins):
-    (a) anchor point inside the track zone, or
-    (b) upper-body rule: the platform edge hides the legs of someone standing
-        in the track, so YOLO only sees head + shoulders. Counted when the box is
-        short (height/width < max_aspect), its centre is in the track zone and its
-        bottom is NOT clearly on a platform zone (a crouching passenger on the
-        platform still has visible feet there, so it is not a false alarm).
-* Debounce: `enter_frames` consecutive frames with a person -> zone_enter;
-  `exit_frames` consecutive frames without -> zone_exit (with duration).
-* `max_persons` in zone_exit: highest number of people seen while the zone was occupied.
-* Fail-safe: a stale camera (camera_fault, sent by the pipeline) never clears an alarm here.
-"""
+# Safety monitor for the yellow zone and track
+# A person needs to be detected for a few frames before it is counted as an incident,
+# so that 1 wrong detection will not trigger the warning
+# upper_body_rule is for real people, when the legs are blocked by the edge of the platform
 
 import logging
 import statistics
@@ -33,7 +19,7 @@ log = logging.getLogger("safelrt.safety")
 @dataclass
 class SafetyZone:
     name: str
-    type: str                    # "platform" | "track"
+    type: str  # platform or track
     poly: Polygon
     conf: float = 0.5
     enter_frames: int = 4
@@ -43,15 +29,15 @@ class SafetyZone:
 
     occupied: bool = False
     fault: bool = False
-    max_persons: int = 0         # highest count since the zone became occupied
+    max_persons: int = 0  # highest number of people in this incident
     since: float = 0.0
     track_ids: list = field(default_factory=list)
-    recent: deque = field(default_factory=lambda: deque(maxlen=5))   # last counts, for a steady display
+    recent: deque = field(default_factory=lambda: deque(maxlen=5))  # last 5 counts, to show a stable number
     _in: int = 0
     _out: int = 0
 
+    # Return enter or exit when the status of the zone changes
     def update(self, count: int, t: float):
-        """Feed one frame's count. Returns ("enter"|"exit", info) on a state change."""
         self.recent.append(count)
         if count > 0:
             self._in += 1
@@ -68,9 +54,9 @@ class SafetyZone:
                 return "exit", {"duration_s": round(t - self.since, 2), "max_persons": self.max_persons}
         return None
 
+    # Number of people shown on the screen
     @property
     def shown_persons(self) -> int:
-        """Number of people to display: agrees with `occupied` and ignores single missed frames."""
         return max(1, round(statistics.median(self.recent))) if self.occupied else 0
 
 
@@ -111,14 +97,13 @@ class SafetyMonitor(Analytic):
             specs.append((zc["name"], hint))
         return specs
 
-    # ---- core logic ---------------------------------------------------------------
+    # Each person is only counted in 1 zone, and the track is checked first
     def assign(self, detections, w: int, h: int) -> dict:
-        """{zone_name: [Detection]} - every detection goes to at most one zone, track first."""
         out = {z.name: [] for z in self.zones}
         tracks = [z for z in self.zones if z.type == "track"]
         others = [z for z in self.zones if z.type != "track"]
         platforms = [z for z in self.zones if z.type == "platform"]
-        tol = 0.02 * h   # "clearly inside the platform" margin
+        tol = 0.02 * h  # small margin to make sure the person is really on the platform
 
         for d in detections:
             pt = d.anchor(self.anchor)
@@ -155,7 +140,7 @@ class SafetyMonitor(Analytic):
                 continue
             kind, info = change
             if kind == "enter":
-                # the pipeline adds "snapshot" after it has drawn and saved the picture
+                # the photo name is added later in pipeline.py
                 events.append(make_event("zone_enter", zone=z.name, persons=len(dets), track_ids=z.track_ids))
             else:
                 events.append(make_event("zone_exit", zone=z.name, **info))
@@ -163,16 +148,14 @@ class SafetyMonitor(Analytic):
 
     def set_fault(self, fault: bool) -> None:
         for z in self.zones:
-            z.fault = fault     # keep 'occupied' as-is: a frozen camera must not silently clear an alarm
+            z.fault = fault  # keep the status, the warning should not disappear when the camera is disconnected
             z._in = z._out = 0
         self._last_assigned = {}
 
     def safety_counts(self) -> dict:
-        # The steady count, not the raw one: it is above 0 exactly while the zone is occupied,
-        # so it never contradicts zone_enter / zone_exit.
+        # Use the stable count so that it always matches the enter and exit status
         return {f"{z.name}_count": z.shown_persons for z in self.zones}
 
-    # ---- display ------------------------------------------------------------------
     def draw(self, frame, scale: float = 1.0) -> None:
         h, w = frame.shape[:2]
         viz.fill_zones(frame, [(z.poly.to_px(w, h), self._color(z)) for z in self.zones])

@@ -1,10 +1,5 @@
-"""Per-camera processing pipeline and the main run loop.
-
-    StreamReader ──frame──▶ Detector (1 YOLO pass, + tracking) ──detections──┬▶ SafetyMonitor ─┐
-                                                                             └▶ CrowdMonitor  ─┼▶ EventSink (log file + MQTT)
-                                                                                               ├▶ display / snapshots
-                                                                                               └▶ Speaker (announcements)
-"""
+# Main flow of the camera program
+# Read the video, detect the people, check the zones, then send the events to the VM
 
 import logging
 import time
@@ -24,7 +19,7 @@ from .stream import StreamReader
 
 log = logging.getLogger("safelrt.pipeline")
 
-PHOTO_QUALITY = 80       # JPEG quality of the copy that is sent to the VM (0-100)
+PHOTO_QUALITY = 80  # quality of the photo sent to the VM
 
 
 class CameraPipeline:
@@ -63,21 +58,21 @@ class CameraPipeline:
     def stop(self):
         self.reader.stop()
 
+    # Process the latest frame, return False if there is no new frame
     def step(self, t: float, t_start: float) -> bool:
-        """Process the newest frame if there is one. Returns True if a frame was processed."""
         frame, ts, fid = self.reader.latest()
         if frame is None:
-            stale = (t - t_start) > self.stale_timeout     # grace period at start-up
+            stale = (t - t_start) > self.stale_timeout  # give the camera some time to connect
         else:
             stale = (t - ts) > self.stale_timeout
 
         events = []
-        if stale != self.fault:                            # one event per camera, not one per zone
+        if stale != self.fault:  # only send once when the camera is disconnected or connected again
             self.fault = stale
             for a in self.analytics:
                 a.set_fault(stale)
             events.append(make_event("camera_fault" if stale else "camera_restored"))
-            if stale:                                      # the next new picture brings the live view back
+            if stale:
                 self.vis = self.render_no_signal(frame, ts)
 
         processed = frame is not None and not stale and fid != self.last_id
@@ -92,7 +87,7 @@ class CameraPipeline:
             self._last_t = t
             self.vis = self.render(frame, dets)
 
-        if frame is not None and not stale:                # no status without a picture: zeros would be fake
+        if frame is not None and not stale:  # without the video, 0 people would be a wrong result
             counts = {k: v for a in self.analytics for k, v in a.safety_counts().items()}
             for a in self.analytics:
                 events += a.periodic(t, counts)
@@ -105,11 +100,11 @@ class CameraPipeline:
             a.draw(vis, scale)
         viz.detections(vis, dets, self.display_names, scale)
         for a in self.analytics:
-            a.draw_labels(vis)                       # last, so they stay readable
+            a.draw_labels(vis)  # draw the labels last so that they are not covered
         return self._with_panel(vis, f"{self.fps:.0f} fps    {datetime.now():%d %b %Y  %H:%M:%S}")
 
+    # Show the last frame in grey when the camera is disconnected
     def render_no_signal(self, frame, ts):
-        """The view while the camera does not work. frame is the last picture, or None if there never was one."""
         if frame is None:
             frame = np.zeros((480, 640, 3), np.uint8)
             lines = [("No picture received yet. Check the phone and MediaMTX.", viz.MUTED)]
@@ -119,7 +114,7 @@ class CameraPipeline:
         for a in self.analytics:
             a.draw(vis, scale)
             a.draw_labels(vis)
-            # an alarm must not disappear from the screen just because the camera stopped
+            # Still show the people last seen in the yellow zone or on the track
             lines += [(f"Last seen in {key.removesuffix('_count')}: {viz.people(n)}", viz.YELLOW)
                       for key, n in a.safety_counts().items() if n]
         viz.message(vis, "No signal", lines)
@@ -137,11 +132,8 @@ class CameraPipeline:
                 self.speaker.say(ev["message"])
             self.sink.publish({"event": ev["event"], "ts": ev["ts"], "camera_id": self.name, **ev})
 
+    # Save the photo on the laptop and send a smaller copy to the VM
     def _save_snapshot(self, zone: str):
-        """Saves the current view on this laptop and sends a smaller copy to the VM.
-
-        Returns the file name, or None if it could not be saved.
-        """
         if self.snapshot_dir is None or self.vis is None:
             return None
         name = f"{datetime.now():%Y%m%d_%H%M%S_%f}_{self.name}_{zone}.jpg"

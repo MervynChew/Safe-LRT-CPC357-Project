@@ -1,4 +1,4 @@
-// The two alerts of the admin page: person on the track, and possible collision.
+// Alerts for a person on the track and a possible collision
 
 import 'package:material_ui/material_ui.dart';
 
@@ -15,7 +15,7 @@ Widget _steps(List<String> steps, double fontSize) {
   );
 }
 
-/// Large pop-up over the admin page.
+// Pop-up when there is a person on the track
 class TrackAlert extends StatelessWidget {
   const TrackAlert({
     super.key,
@@ -105,7 +105,7 @@ class TrackAlert extends StatelessWidget {
   }
 }
 
-/// The whole screen becomes red.
+// Full red screen for a possible collision
 class CollisionAlert extends StatelessWidget {
   const CollisionAlert({super.key, required this.time, required this.onSeen});
 
@@ -166,7 +166,7 @@ class CollisionAlert extends StatelessWidget {
   }
 }
 
-/// Red line on top of the admin page after "I have seen this" was pressed.
+// Red bar at the top after the staff has seen the alert
 class AlertBanner extends StatelessWidget {
   const AlertBanner({super.key, required this.title, required this.text});
 

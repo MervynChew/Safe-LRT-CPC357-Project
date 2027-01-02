@@ -1,70 +1,69 @@
-# SAFE-LRT edge vision node configuration
-# One camera, one YOLO pass per frame, two analytics (safety + crowd) on the same detections.
+# Settings for the camera program
 
 model:
-  weights: Model/v1.pt       # our YOLO11n, fine-tuned to detect computer mice (single class "mouse")
+  weights: Model/v1.pt  # our trained YOLO11n model, mice are used as passengers
   imgsz: 640
-  device: null               # null = auto (NVIDIA GPU if available, else CPU)
-  tracker: bytetrack.yaml    # multi-object tracking (stable IDs). null = detection only
+  device: null  # null will use the GPU if there is one, if not use the CPU
+  tracker: bytetrack.yaml  # to give each person an ID
   max_det: 300
-  display_names:             # label shown on screen / snapshots. Prototype: mice stand in for people
+  display_names:  # show mouse as person on the screen and photo
     mouse: person
 
 output:
   event_log: output/events.jsonl
-  snapshot_dir: output/snapshots   # evidence image on every zone_enter, kept on this laptop (null = off)
+  snapshot_dir: output/snapshots  # photo of every incident
 
-mqtt:                              # MQTT stays off until host is the external IP of the VM
+mqtt:  # change the host to the external IP of your VM
   host: "TODO_VM_EXTERNAL_IP"
   port: 1883
   client_id: "safelrt-edge"
   topic_events: "safelrt/STN01/camera"
   qos: 1
 
-zones_file: config/zones.json      # written by: python main.py --setup cam1
+zones_file: config/zones.json  # created by python main.py --setup cam1
 
 cameras:
   - name: cam1
-    url: rtsp://127.0.0.1:8554/cam1   # MediaMTX
-    stale_timeout_s: 3.0              # no new frame for this long -> camera_fault (fail-safe)
+    url: rtsp://127.0.0.1:8554/cam1  # from MediaMTX
+    stale_timeout_s: 3.0  # camera is offline if there is no new frame for 3s
 
-    # ---- Platform safety: yellow-line danger zone + track ----
+    # Safety monitor for the yellow zone and track
     safety:
       enabled: true
-      classes: [mouse]       # prototype: mice = passengers. Real use: [person]
-      anchor: center         # center = object seen from above (mice). Real people, side view: bottom
+      classes: [mouse]  # change to person for real use
+      anchor: center  # center for top view, bottom (feet) for side view
       zones:
         - name: platform
           type: platform
-          conf: 0.30         # mice score lower than people. Real people: 0.50
-          enter_frames: 4    # consecutive frames with a person before zone_enter
-          exit_frames: 10    # consecutive frames clear before zone_exit
+          conf: 0.30  # minimum confidence
+          enter_frames: 4  # number of frames needed to confirm that a person entered
+          exit_frames: 10  # number of frames needed to confirm that the person left
         - name: track
           type: track
-          conf: 0.30         # real people: 0.35 (lying / crouching people score lower)
+          conf: 0.30
           enter_frames: 4
           exit_frames: 10
-          upper_body_rule: false  # real people: true (legs hidden by the platform edge). Not needed for mice
+          upper_body_rule: false  # only for real people, not needed for mice
           max_aspect: 1.8
 
-    # ---- Crowd management: number of people and density (% packed) of zones A and B ----
+    # Crowd monitor for Zone A and Zone B
     crowd:
       enabled: true
-      classes: [mouse]       # prototype: computer mice = passengers. Real use: [person]
+      classes: [mouse]  # change to person for real use
       conf: 0.30
       anchor: center
-      smoothing_frames: 9    # rolling median of the count and the density
-      level_hold_frames: 3   # a new crowd level must hold this many frames (no flapping)
-      hysteresis_pct: 4      # density must fall this far below a threshold to leave a level
-      status_interval_s: 2.0 # crowd_status event; the VM also uses it as the sign of life of the camera
-      announcement:          # spoken when one zone is crowded and another still has space
+      smoothing_frames: 9  # use the median of the last 9 frames
+      level_hold_frames: 3  # number of frames needed before the level changes
+      hysteresis_pct: 4  # need to drop this much more before the level goes down
+      status_interval_s: 2.0  # send the crowd level every 2s, the VM also uses it to know the camera is online
+      announcement:  # voice announcement when one zone is crowded and the other is not
         enabled: true
-        repeat_s: 15         # say it again after this long if nothing changed
+        repeat_s: 15  # repeat every 15s
         message: "Please move to zone {to}. Do not all stay at zone {from}."
-      zones:                 # density = area covered by people / zone area
+      zones:
         - name: A
-          busy_pct: 40       # density at which the zone is "busy"
-          crowded_pct: 70    # density at which the zone is "crowded". Same values in the simulator
+          busy_pct: 40  # busy when 40% of the zone is covered
+          crowded_pct: 70  # crowded when 70% of the zone is covered
         - name: B
           busy_pct: 40
           crowded_pct: 70

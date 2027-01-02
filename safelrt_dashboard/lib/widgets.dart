@@ -1,4 +1,4 @@
-// Colours and small parts used by more than one page.
+// Colours and widgets that are used in more than 1 page
 
 import 'dart:math';
 
@@ -7,16 +7,16 @@ import 'package:material_ui/material_ui.dart';
 
 const Color textColor = Color(0xFF222222);
 const Color mutedColor = Color(0xFF5C5C5C);
-const Color pageColor = Color(0xFFF3F4F6); // light grey behind the sections
+const Color pageColor = Color(0xFFF3F4F6); 
 const Color borderColor = Color(0xFFD9D9D9);
 const Color controlBorderColor = Color(0xFF9A9A9A);
 const Color gridColor = Color(0xFFE4E4E4);
 const Color linkColor = Color(0xFF1B5FAE);
 const Color alertColor = Color(0xFFB71C1C);
-const Color zoneAColor = Color(0xFF1F5FD0); // blue
-const Color zoneBColor = Color(0xFFE06A00); // orange
+const Color zoneAColor = Color(0xFF1F5FD0); 
+const Color zoneBColor = Color(0xFFE06A00); 
 const Color goodColor = Color(0xFF2E7D32); // online
-const Color alertLight = Color(0xFFFDECEC); // light red, for the track
+const Color alertLight = Color(0xFFFDECEC); // light red for the track
 const Color yellowZoneColor = Color(0xFFF2B600);
 const Color yellowZoneLight = Color(0xFFFFF6DA);
 
@@ -26,7 +26,7 @@ const TextStyle normalStyle = TextStyle(fontSize: 15, color: textColor);
 const TextStyle mutedStyle = TextStyle(fontSize: 14, color: mutedColor);
 const TextStyle boldStyle = TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textColor);
 
-/// "at_platform" -> "At platform"
+// Change at_platform into At platform
 String nice(String? word) {
   if (word == null || word.isEmpty) return '–';
   final text = word.replaceAll('_', ' ');
@@ -45,7 +45,7 @@ String dayCount(num? count) {
   return count == 1 ? '1 day' : '$count days';
 }
 
-/// Header and content of a page.
+// Layout of each page
 class PageFrame extends StatelessWidget {
   const PageFrame({
     super.key,
@@ -137,7 +137,7 @@ class PlainButton extends StatelessWidget {
   }
 }
 
-/// Title on the left, filters or a legend on the right. They go under each other on a small screen.
+// Title on the left and filter on the right
 class TitleRow extends StatelessWidget {
   const TitleRow(this.title, {super.key, this.right, this.style = titleStyle});
 
@@ -157,8 +157,7 @@ class TitleRow extends StatelessWidget {
   }
 }
 
-/// One section of a page: a white panel with a title, its filter, and one or more parts below.
-/// The parts are separated by a thin line.
+// White section with a title
 class Section extends StatelessWidget {
   const Section({super.key, required this.title, this.right, this.note, required this.parts});
 
@@ -201,7 +200,7 @@ class Section extends StatelessWidget {
   }
 }
 
-/// A part of a section with its own smaller title.
+// Smaller part inside a section
 class Part extends StatelessWidget {
   const Part({super.key, required this.title, this.right, required this.children});
 
@@ -222,7 +221,7 @@ class Part extends StatelessWidget {
   }
 }
 
-/// White box with a thin border.
+// White box with border
 class BorderBox extends StatelessWidget {
   const BorderBox({
     super.key,
@@ -251,7 +250,7 @@ class BorderBox extends StatelessWidget {
   }
 }
 
-/// Zone A or Zone B with a progress bar. zone is null when there is no live data.
+// Card for Zone A and Zone B, zone is null when there is no live data
 class ZoneCard extends StatelessWidget {
   const ZoneCard(this.name, {super.key, required this.zone, required this.color, this.showPeople = false});
 
@@ -288,7 +287,7 @@ class ZoneCard extends StatelessWidget {
   }
 }
 
-/// Bar from 0 to 100%.
+// Progress bar from 0 to 100%
 class PercentBar extends StatelessWidget {
   const PercentBar(this.value, {super.key, required this.color, this.height = 10});
 
@@ -308,8 +307,8 @@ class PercentBar extends StatelessWidget {
   }
 }
 
-/// Card of the forecast and the key findings: icon and title, a large value and details.
-/// color is red or yellow when staff should look at it, and null when everything is fine.
+// Card for the forecast and key findings
+// Red or yellow means the staff need to take note
 class InfoCard extends StatelessWidget {
   const InfoCard({
     super.key,
@@ -394,7 +393,7 @@ class InfoCard extends StatelessWidget {
   }
 }
 
-/// Puts boxes next to each other, and in more rows when the window is small.
+// Arrange the boxes, they will go to the next row when the window is small
 class BoxGrid extends StatelessWidget {
   const BoxGrid({super.key, required this.minWidth, required this.children, this.gap = 12});
 
@@ -431,7 +430,7 @@ class BoxGrid extends StatelessWidget {
   }
 }
 
-/// Keeps a table readable on a small screen: it can be scrolled sideways.
+// Let the table scroll sideways on a small screen
 class WideContent extends StatelessWidget {
   const WideContent({super.key, required this.minWidth, required this.child});
 
@@ -449,7 +448,7 @@ class WideContent extends StatelessWidget {
   }
 }
 
-/// Small coloured mark with a text, for the legend of a chart.
+// Label for the graph
 class LegendItem extends StatelessWidget {
   const LegendItem(this.text, {super.key, required this.color, this.square = false, this.outlined = false});
 
@@ -486,8 +485,8 @@ const Widget zoneLegend = Wrap(
   ],
 );
 
-/// Line chart of Zone A and Zone B. x is the hour of the day, y is 0 to 100%.
-/// Use FlSpot.nullSpot where there is no data, then the line has a gap.
+// Crowd graph of Zone A and Zone B
+// The line has a gap when there is no data
 class CrowdChart extends StatelessWidget {
   const CrowdChart({
     super.key,
@@ -539,7 +538,7 @@ class CrowdChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = nowHour;
-    final hourStep = MediaQuery.sizeOf(context).width < 700 ? 6.0 : 3.0; // fewer labels on a phone
+    final hourStep = MediaQuery.sizeOf(context).width < 700 ? 6.0 : 3.0; // show fewer labels on a small screen
     return SizedBox(
       height: height,
       child: Padding(

@@ -1,4 +1,4 @@
-"""Event output. Every event goes through EventSink.publish(): log file + MQTT."""
+# Save the events into a file and send them to the VM through MQTT
 
 import json
 import logging
@@ -12,26 +12,20 @@ def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
+# Every event has a name and time
 def make_event(kind: str, **fields) -> dict:
-    """Every event has a name and a time stamp (SAFE-LRT_SPEC.md, section 5.3)."""
     return {"event": kind, "ts": now_iso(), **fields}
 
 
+# The file always has all the events
+# If MQTT is disconnected, the events will be sent after it is connected again
 class EventSink:
-    """Writes each event as one JSON line to the console and the log file, and sends the same
-    line to the MQTT broker.
-
-    The log file always gets every event. MQTT is optional: without a broker address it is
-    off, and while the broker cannot be reached the program keeps running. paho reconnects by
-    itself and then sends the events that were waiting.
-    """
-
     def __init__(self, log_path: Path, mqtt_cfg: dict = None):
         self.log_path = Path(log_path)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         cfg = mqtt_cfg or {}
         self.topic = cfg.get("topic_events", "safelrt/STN01/camera")
-        self.photo_topic = self.topic.rsplit("/", 1)[0] + "/snapshot/"     # + file name
+        self.photo_topic = self.topic.rsplit("/", 1)[0] + "/snapshot/"  # the file name is added behind
         self.qos = int(cfg.get("qos", 1))
         host = str(cfg.get("host") or "")
         if host and not host.startswith("TODO"):
@@ -48,8 +42,8 @@ class EventSink:
         if self._mqtt is not None:
             self._mqtt.publish(self.topic, line, qos=self.qos)
 
+    # Send the incident photo to the VM
     def publish_photo(self, name: str, jpg: bytes) -> None:
-        """Sends the picture of an incident to the VM. The dashboard shows it."""
         if self._mqtt is not None:
             self._mqtt.publish(self.photo_topic + name, jpg, qos=self.qos)
 
@@ -59,9 +53,9 @@ class EventSink:
             self._mqtt.loop_stop()
 
 
+# It will connect again by itself when the connection is lost
 def _connect(host: str, port: int, client_id: str):
-    """MQTT client that connects, and reconnects, in its own thread."""
-    import paho.mqtt.client as mqtt   # imported here: not needed while MQTT is off
+    import paho.mqtt.client as mqtt  # only needed when MQTT is used
 
     def on_connect(client, userdata, flags, reason_code, properties):
         if reason_code.is_failure:

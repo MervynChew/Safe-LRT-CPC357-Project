@@ -1,7 +1,7 @@
 ultralytics>=8.3
 opencv-python>=4.8
 numpy
-pillow>=10.1       # text in the live view
+pillow>=10.1
 pyyaml
-lap>=0.5.12        # ByteTrack object tracking
-paho-mqtt>=2.0     # events to the VM
+lap>=0.5.12  # for ByteTrack
+paho-mqtt>=2.0  # for MQTT

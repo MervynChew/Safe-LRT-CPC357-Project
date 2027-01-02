@@ -1,11 +1,11 @@
-"""Camera stream reader: one background thread per camera, always holds the newest frame."""
+# Read the video from the phone in the background
 
 import logging
 import os
 import threading
 import time
 
-# Must be set before OpenCV opens an FFmpeg stream: RTSP over TCP (no smeared frames on Wi-Fi).
+# Use TCP for RTSP because it is more stable on WiFi and this must be set before importing cv2
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 
 import cv2  # noqa: E402
@@ -15,14 +15,9 @@ log = logging.getLogger("safelrt.stream")
 STREAM_PREFIXES = ("rtsp://", "rtsps://", "http://", "https://", "srt://", "rtmp://")
 
 
+# Only keep the latest frame so that the detection is not delayed
+# It will reconnect by itself and it also accepts a webcam or video file
 class StreamReader(threading.Thread):
-    """Continuously grabs frames and keeps only the latest one.
-
-    * Inference always works on "now"; stale frames are dropped instead of queued.
-    * Reconnects automatically with exponential backoff (1 s -> 10 s).
-    * Accepts an RTSP/HTTP URL, a webcam index ("0") or a video file (looped, real-time).
-    """
-
     def __init__(self, cam_name: str, url: str, reconnect_max_s: float = 10.0):
         super().__init__(name=f"reader-{cam_name}", daemon=True)
         self.cam_name = cam_name
@@ -75,7 +70,7 @@ class StreamReader(threading.Thread):
                 if not ok:
                     fails += 1
                     if self.is_file and fails < 3:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)   # loop test videos
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)  # play the test video again when it ends
                         continue
                     log.warning("[%s] stream lost - reconnecting", self.cam_name)
                     break
@@ -90,8 +85,8 @@ class StreamReader(threading.Thread):
             cap.release()
             self.connected = False
 
+    # Return the latest frame, its time and its ID
     def latest(self):
-        """Returns (frame, arrival_timestamp, frame_id). frame is None until the first frame."""
         with self._lock:
             return self._frame, self._frame_ts, self._frame_id
 

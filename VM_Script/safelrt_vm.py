@@ -1,14 +1,7 @@
-"""
-SAFE-LRT - VM program
-
-Runs on the GCP VM. It:
-  1. receives messages from the camera (laptop) and the ESP32 through MQTT
-  2. saves them into MongoDB (database "safelrt")
-  3. decides the LED and buzzer, and sends the command to the ESP32
-
-Run:   python3 safelrt_vm.py
-Stop:  Ctrl + C
-"""
+# SafeLRT - main program that runs on the VM
+# It receives the data from the laptop and ESP32 through MQTT, decides which LED and buzzer to trigger,
+# and saves everything into MongoDB
+# Run: python3 safelrt_vm.py, press Ctrl + C to stop
 
 import json
 import logging
@@ -21,8 +14,8 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 import pymongo
 
-# ---------- Settings ----------
-MQTT_HOST = "localhost"            # MQTT runs on this same VM
+# Settings
+MQTT_HOST = "localhost"  # Mosquitto is on the same VM
 MQTT_PORT = 1883
 TOPIC_CAMERA = "safelrt/STN01/camera"
 TOPIC_TRAIN = "safelrt/STN01/train"
@@ -31,23 +24,23 @@ TOPIC_SNAPSHOT = "safelrt/STN01/snapshot/"
 
 MONGO_URI = "mongodb://localhost:27017/"
 DB_NAME = "safelrt"
-SOURCE = {"source": "live"}        # saved in every new row. Final submission: change it to  SOURCE = {}
+SOURCE = {"source": "live"}  # to mark that this data is from the live system
 SNAPSHOT_DIR = Path.home() / "safelrt" / "snapshots"
 
-SERIOUS_SECONDS = 5                # yellow zone for 5 s or more = serious
-COLLISION_SECONDS = 5              # on the track up to 5 s before the train arrived = possible collision
-REJOIN_SECONDS = 5                 # same person back in the yellow zone within 5 s = same incident
-CAMERA_SILENT_S = 10               # no camera message for 10 s = camera down
-ESP32_SILENT_S = 10                # no ESP32 message for 10 s = ESP32 down
-RESEND_CMD_S = 5                   # send the current command again every 5 s
-VM_DOWN_S = 10                     # this program was not running for more than 10 s = VM down
-MISMATCH_LIMIT = 3                 # camera count disagrees 3 times in a row = message was lost
+SERIOUS_SECONDS = 5  # staying in the yellow zone for 5s or more is serious
+COLLISION_SECONDS = 5  # leaving the track within 5s before the train reached is also a possible collision
+REJOIN_SECONDS = 5  # same person back within 5s is counted as the same incident
+CAMERA_SILENT_S = 10  # camera is offline if there is no message for 10s
+ESP32_SILENT_S = 10  # ESP32 is offline if there is no message for 10s
+RESEND_CMD_S = 5  # send the command again every 5s so that the ESP32 knows the VM is running
+VM_DOWN_S = 10  # save as VM downtime if this program stopped for more than 10s
+MISMATCH_LIMIT = 3  # used to find out the lost messages
 
-ZONES = ("platform", "track")      # "platform" is the yellow zone
+ZONES = ("platform", "track")  # platform means the yellow zone
 TRAIN_STATES = ("none", "approaching", "arriving", "at_platform")
 MALAYSIA = timezone(timedelta(hours=8))
 
-# ---------- Log (Malaysia time) ----------
+# Show the log in Malaysia time and also save it into a file
 logging.Formatter.converter = lambda *args: datetime.now(MALAYSIA).timetuple()
 logging.basicConfig(
     level=logging.INFO,
@@ -58,13 +51,12 @@ logging.basicConfig(
 log = logging.getLogger("safelrt")
 
 
-# ---------- Small helpers ----------
 def now():
     return datetime.now(timezone.utc)
 
 
+# Convert the time in the message into datetime, use the current time if it is invalid
 def parse_time(text):
-    """Turn the "ts" text into a real date. Use the current time if it is missing or wrong."""
     try:
         value = datetime.fromisoformat(text)
     except (TypeError, ValueError):
@@ -74,14 +66,15 @@ def parse_time(text):
     return value.astimezone(timezone.utc)
 
 
+# Track is always critical, yellow zone depends on how long the person stays
 def get_severity(zone, duration_s):
     if zone == "track":
         return "critical"
     return "serious" if duration_s >= SERIOUS_SECONDS else "normal"
 
 
+# Get only the file name from the full path
 def file_name_only(path):
-    """C:/Users/.../photo.jpg -> photo.jpg"""
     if not path:
         return None
     return re.split(r"[\\/]", str(path))[-1] or None
@@ -94,20 +87,20 @@ def whole_number(value, default=0):
 class SafeLrt:
     def __init__(self, db, publish):
         self.db = db
-        self.publish = publish            # function that sends a command to the ESP32
-        self.lock = threading.Lock()      # MQTT and the timer must not change things at the same time
+        self.publish = publish  # function to send the command to the ESP32
+        self.lock = threading.Lock()  # so that MQTT and the timer do not change the data at the same time
 
         self.occupied = {"platform": False, "track": False}
         self.count = {"platform": 0, "track": 0}
         self.open_row = {"platform": None, "track": None}
         self.mismatch = {"platform": [], "track": []}
-        self.stay_start = {"platform": None, "track": None}   # when the current stay in the zone began
-        self.time_inside = {"platform": 0, "track": 0}        # time of the earlier stays in the same incident
-        self.last_yellow = None           # the last closed yellow zone incident, it may continue
+        self.stay_start = {"platform": None, "track": None}  # when the person entered the zone
+        self.time_inside = {"platform": 0, "track": 0}  # time already spent inside for the same incident
+        self.last_yellow = None  # may continue if the same person comes back
 
         self.started = now()
-        self.down_row = {"Camera": None, "ESP32": None}       # the open row in device_events
-        self.camera_id = "cam1"           # updated from the camera messages
+        self.down_row = {"Camera": None, "ESP32": None}  # downtime that has not ended yet
+        self.camera_id = "cam1"
 
         self.train_state = "unknown"
         self.last_saved_train_state = None
@@ -116,15 +109,14 @@ class SafeLrt:
         self.esp32_seen = None
         self.crowd = {}
 
-        self.last_track_end = None        # when the last track incident ended
-        self.possible_collision = False   # someone was on the track when the train arrived
+        self.last_track_end = None  # when the last person left the track
+        self.possible_collision = False
 
         self.last_cmd = None
         self.last_cmd_time = 0
 
-    # ---------- Database ----------
+    # Run the database action, the program still continues if there is an error
     def write(self, action):
-        """Run one database action. An error is printed, but the program keeps running."""
         try:
             return action()
         except pymongo.errors.PyMongoError as error:
@@ -140,7 +132,7 @@ class SafeLrt:
         last = self.db.train_events.find_one(sort=[("time", -1)])
         self.last_saved_train_state = last["state"] if last else None
 
-        # Incidents that were still open when this program stopped last time
+        # Close the incidents that are still open from the last run
         for row in list(self.db.safety_incidents.find({"status": "open"})):
             reading = self.db.crowd_readings.find_one(
                 {"time": {"$gte": row["start_time"]}}, sort=[("time", -1)])
@@ -154,16 +146,16 @@ class SafeLrt:
             }})
             log.warning("closed an old open incident (%s) from the last run", row["zone"])
 
-        # A camera or ESP32 that was already down continues with the same row
+        # Continue the same downtime if the device is still offline
         for row in self.db.device_events.find({"up_time": None}):
             self.down_row[row["device"]] = row
 
-        # live_state is written every second, so its last update shows when this program stopped
+        # live_state is updated every second, so the last update tells when this program stopped
         live = self.db.live_state.find_one({"_id": "live"})
         if live and (self.started - live["updated_at"]).total_seconds() > VM_DOWN_S:
             self.save_downtime("VM", live["updated_at"], self.started)
 
-    # ---------- Device downtime: one row each time a device goes down ----------
+    # Save the downtime of the camera, ESP32 and VM
     def save_downtime(self, device, down_time, up_time=None):
         row = {
             "device": device,
@@ -191,7 +183,6 @@ class SafeLrt:
             {"_id": row["_id"]}, {"$set": {"up_time": up_time, "duration_s": duration}}))
         log.info("SAVED downtime %s is over after %ss", device, duration)
 
-    # ---------- Incidents ----------
     def open_incident(self, zone, start, persons, track_ids, snapshot):
         row = {
             "camera_id": self.camera_id,
@@ -213,14 +204,14 @@ class SafeLrt:
         self.write(lambda: self.db.safety_incidents.insert_one(row))
         log.info("SAVED incident OPEN   zone=%s persons=%s train=%s", zone, persons, self.train_state)
 
+    # Continue the same incident if the same person comes back to the yellow zone within 5s
     def continue_incident(self, event, start):
-        """Same person back in the yellow zone within 5 s: open the same row again."""
         last, self.last_yellow = self.last_yellow, None
         if last is None or (start - last["end_time"]).total_seconds() > REJOIN_SECONDS:
             return False
         row, ids = last["row"], event.get("track_ids") or []
         if not set(ids) & set(row["track_ids"]):
-            return False                                 # another person
+            return False  # different person, so it is a new incident
         row["track_ids"] = sorted(set(row["track_ids"]) | set(ids))
         row["max_persons"] = max(last["max_persons"], whole_number(event.get("persons"), 1))
         row["snapshot"] = row["snapshot"] or file_name_only(event.get("snapshot"))
@@ -239,11 +230,13 @@ class SafeLrt:
         if row is None:
             return
         self.open_row[zone] = None
+        # The camera message may arrive late, so make sure it does not end before it starts
+        end = max(end, row["start_time"])
         if zone == "track":
             self.last_track_end = end
         if duration is None:
             duration = max((end - self.stay_start[zone]).total_seconds(), 0)
-        duration = round(self.time_inside[zone] + duration, 2)     # only the time inside the zone
+        duration = round(self.time_inside[zone] + duration, 2)
         max_persons = max(row["max_persons"], max_persons)
         severity = get_severity(zone, duration)
         if zone == "platform":
@@ -259,7 +252,7 @@ class SafeLrt:
         log.info("SAVED incident CLOSED zone=%s duration=%ss severity=%s status=%s",
                  zone, duration, severity, status)
 
-    # ---------- Messages from the camera ----------
+    # Handle the messages from the camera
     def on_camera(self, event):
         name = event.get("event")
         handlers = {
@@ -291,8 +284,8 @@ class SafeLrt:
         start = parse_time(event.get("ts"))
         self.occupied[zone] = True
         self.mismatch[zone] = []
-        self.decide()                                    # buzzer first, database after
-        if self.open_row[zone]:                          # the last zone_exit was lost
+        self.decide()  # trigger the warning first before saving
+        if self.open_row[zone]:  # the previous exit message is lost
             self.close_incident(zone, start, status="unknown_end")
         if zone == "platform" and self.train_state == "at_platform":
             log.info("yellow zone entered while boarding: not an incident")
@@ -316,8 +309,8 @@ class SafeLrt:
         end = parse_time(event.get("ts"))
         duration = event.get("duration_s")
         max_persons = whole_number(event.get("max_persons"))
-        # The camera counts the whole stay. If our row started later (after boarding, or after
-        # the camera came back), use our own start time and count instead.
+        # The camera counts the whole stay, but our record may start later, such as after boarding
+        # If the duration is different, use our own start time
         our_duration = (end - self.stay_start[zone]).total_seconds()
         if not isinstance(duration, (int, float)) or abs(duration - our_duration) > 1:
             duration, max_persons = None, 0
@@ -350,8 +343,8 @@ class SafeLrt:
             self.write(lambda: self.db.safety_incidents.update_one(
                 {"_id": row["_id"]}, {"$set": {"max_persons": row["max_persons"]}}))
 
+    # Some messages may be lost, so follow the camera count if it is different for 3 times in a row
     def check_lost_message(self, zone, time_):
-        """If the camera count disagrees 3 times in a row, trust the camera count."""
         if (self.count[zone] > 0) == self.occupied[zone]:
             self.mismatch[zone] = []
             return
@@ -385,7 +378,7 @@ class SafeLrt:
             self.count[zone] = 0
             self.mismatch[zone] = []
 
-    # ---------- Messages from the ESP32 ----------
+    # Handle the messages from the ESP32
     def on_train(self, message):
         state = message.get("state")
         if state not in TRAIN_STATES:
@@ -398,17 +391,17 @@ class SafeLrt:
             self.esp32_seen = now()
             self.check_collision(state)
             self.change_train_state(state)
-            if state != self.last_saved_train_state:     # save only real changes, not heartbeats
+            if state != self.last_saved_train_state:  # only save when the train position changes
                 self.last_saved_train_state = state
                 row = {"time": self.esp32_seen, "state": state, **SOURCE}
                 self.write(lambda: self.db.train_events.insert_one(row))
                 log.info("SAVED train state: %s", state)
 
+    # Check whether there is anyone on the track when the train reaches the platform
     def check_collision(self, state):
-        """The train has just arrived. Was someone on the track, now or just before?"""
         if state != "at_platform":
-            self.possible_collision = False              # the train has left
-        elif state != self.last_saved_train_state:       # only at the moment it arrives
+            self.possible_collision = False  # clear it after the train has left
+        elif state != self.last_saved_train_state:  # only check when the train has just reached
             left = self.last_track_end
             just_left = left is not None and (self.esp32_seen - left).total_seconds() <= COLLISION_SECONDS
             self.possible_collision = self.occupied["track"] or just_left
@@ -418,18 +411,18 @@ class SafeLrt:
     def change_train_state(self, state):
         self.train_state = state
         self.decide()
-        # The train is at the platform: people are boarding now, so the yellow zone incident ends here
+        # Passengers are boarding when the train is at the platform, so it is not an incident anymore
         row = self.open_row["platform"]
         if state == "at_platform" and row:
             self.close_incident("platform", max(now(), row["start_time"]))
-        # The train left, but someone is still in the yellow zone after boarding
+        # The train has left but there is still someone in the yellow zone
         if state != "at_platform" and self.occupied["platform"] and self.open_row["platform"] is None:
             self.open_incident("platform", now(), max(self.count["platform"], 1), [], None)
 
-    # ---------- Decision ----------
+    # Decide which LED and buzzer to trigger, only the first matching rule is used
     def decide(self):
         platform = self.occupied["platform"]
-        if self.possible_collision:                      # stays on until the train leaves
+        if self.possible_collision:
             rule, led, buzzer = 0, "red", "continuous"
         elif not self.camera_ok:
             rule, led, buzzer = 1, "yellow", "off"
@@ -447,6 +440,7 @@ class SafeLrt:
             rule, led, buzzer = 7, "off", "off"
 
         command = {"led": led, "buzzer": buzzer}
+        # Only send when the command is different from the last one
         if command != self.last_cmd:
             log.info("COMMAND led=%s buzzer=%s (rule %s, train=%s, yellow zone=%s, track=%s)",
                      led, buzzer, rule, self.train_state, platform, self.occupied["track"])
@@ -457,7 +451,7 @@ class SafeLrt:
         self.last_cmd_time = time.monotonic()
         self.publish(json.dumps(self.last_cmd))
 
-    # ---------- Every second ----------
+    # Run every second to check the devices and update the live status
     def tick(self):
         with self.lock:
             time_ = now()
@@ -467,7 +461,7 @@ class SafeLrt:
                 log.warning("ESP32 OFFLINE")
                 self.device_down("ESP32", self.esp32_seen)
                 self.change_train_state("unknown")
-            # Not working since this program started
+            # The device never connected since this program started
             if (time_ - self.started).total_seconds() > CAMERA_SILENT_S:
                 if not self.camera_ok:
                     self.device_down("Camera", self.started)
@@ -478,8 +472,8 @@ class SafeLrt:
                 self.send_command()
             self.save_live_state(time_)
 
+    # Only 1 row which is overwritten every second, the dashboard gets the live status from here
     def save_live_state(self, time_):
-        """One row that is overwritten every second. The dashboard's live panel reads it."""
         live = {
             "updated_at": time_,
             "camera_ok": self.camera_ok,
@@ -499,6 +493,7 @@ class SafeLrt:
         self.write(lambda: self.db.live_state.update_one({"_id": "live"}, {"$set": live}, upsert=True))
 
 
+# Save the incident photo sent by the laptop
 def save_snapshot(topic, data):
     name = topic[len(TOPIC_SNAPSHOT):]
     if not re.fullmatch(r"[A-Za-z0-9_-]+\.jpg", name):
@@ -520,6 +515,7 @@ def main():
             log.error("MQTT connection failed: %s", reason_code)
             return
         log.info("connected to MQTT, waiting for messages")
+        # The camera, train and photo topics
         client.subscribe([(TOPIC_CAMERA, 1), (TOPIC_TRAIN, 1), (TOPIC_SNAPSHOT + "#", 1)])
 
     def on_message(client, userdata, message):

@@ -4,10 +4,10 @@ __pycache__/
 .venv/
 venv/
 
-# model weights: only our own trained model belongs in the repository
+# Only push our own trained model
 *.pt
 !Model/v1.pt
 
-# runtime output
+# Files created when running the program
 output/*
 !output/.gitkeep

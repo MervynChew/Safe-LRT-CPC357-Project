@@ -1,4 +1,4 @@
-"""Interactive zone drawing tool (click polygon corners on the live camera picture)."""
+# Window to draw the zones by clicking on the video
 
 import logging
 import time
@@ -18,16 +18,12 @@ MOUSE_HELP = "Left click: add point    Right click: undo"
 HEADER_H, FOOTER_H = 78, 48
 
 
+# Keep the points of the current zone and the zones that are done
 class ZoneEditor:
-    """The state of the setup tool: which zone is being drawn, its points and the finished zones.
-
-    Points are in camera pixels, finished zones in normalised coordinates.
-    """
-
     def __init__(self, specs: list, old: dict):
-        self.specs = specs                  # [(zone_name, hint)]
-        self.old = dict(old)                # zones from the last setup
-        self.drawn = {}                     # zones finished now
+        self.specs = specs  # zone name and hint
+        self.old = dict(old)  # zones from the last setup
+        self.drawn = {}  # zones done in this setup
         self.show_old = True
         self.current = 0
         self.pts = []
@@ -41,13 +37,13 @@ class ZoneEditor:
     def name(self) -> str:
         return self.specs[self.current][0]
 
+    # Show the other zones as reference
     def outlines(self) -> dict:
-        """The other zones, shown for reference."""
         zones = {**(self.old if self.show_old else {}), **self.drawn}
         return {k: v for k, v in zones.items() if k != self.name and len(v) >= 3}
 
+    # Zones that are not drawn again will keep the old one
     def result(self) -> dict:
-        """Zones to save: a zone that was not redrawn keeps its old outline."""
         return {**self.old, **self.drawn}
 
     def add(self, pt):
@@ -58,8 +54,8 @@ class ZoneEditor:
         if self.pts:
             self.pts.pop()
 
+    # Handle the keys and buttons
     def press(self, key: int, w: int, h: int):
-        """Handle a key or button for a camera picture of w x h pixels."""
         if key in (ENTER, 10):
             if len(self.pts) < 3:
                 self.message = "A zone needs at least 3 points"
@@ -85,11 +81,8 @@ class ZoneEditor:
         self.current, self.pts, self.message = index, [], ""
 
 
+# Draw the setup window
 def render(frame, cam_name: str, ed: ZoneEditor, cursor=None, hover=None):
-    """One picture of the setup window. cursor is in camera pixels, hover in pixels of this picture.
-
-    Returns (view, scale, button_areas): a camera pixel (x, y) is at (x * scale, y * scale + header height).
-    """
     img, s = viz.enlarge(frame)
     h, w = img.shape[:2]
 
@@ -103,7 +96,7 @@ def render(frame, cam_name: str, ed: ZoneEditor, cursor=None, hover=None):
         viz.fill_zones(img, [(np.array(corners, np.int32), viz.BLUE)])
     elif len(corners) == 2:
         cv2.line(img, corners[0], corners[1], viz.BLUE, viz.px(img, 2), cv2.LINE_AA)
-    if corners and cursor:                            # where the next edges would go
+    if corners and cursor:  # show the next line while moving the mouse
         c = (round(cursor[0] * s), round(cursor[1] * s))
         for p in {corners[-1], corners[0]}:
             cv2.line(img, p, c, viz.WHITE, viz.px(img, 1), cv2.LINE_AA)
@@ -114,7 +107,7 @@ def render(frame, cam_name: str, ed: ZoneEditor, cursor=None, hover=None):
     view = viz.add_bars(img, HEADER_H, FOOTER_H)
     margin = viz.px(view, 16)
     viz.header(view, "Zone setup", cam_name)
-    x = view.shape[1] - margin                        # zone list on the right, filled from the end
+    x = view.shape[1] - margin  # zone list on the right side
     for i in reversed(range(len(ed.specs))):
         active = i == ed.current
         name = ed.specs[i][0] + (" (saved)" if ed.specs[i][0] in ed.drawn else "")
@@ -138,13 +131,13 @@ def render(frame, cam_name: str, ed: ZoneEditor, cursor=None, hover=None):
     return view, s, areas
 
 
+# Check which button is clicked
 def button_at(areas, x: float, y: float):
-    """Key code of the button at this position, or None."""
     return next((code for x1, y1, x2, y2, code in areas if x1 <= x <= x2 and y1 <= y <= y2), None)
 
 
+# Open the setup window and save the zones
 def run_zone_setup(cam_name: str, url: str, specs: list, zones: dict, zones_path) -> None:
-    """specs = [(zone_name, hint)]; zones = full zones dict (updated in place and saved)."""
     reader = StreamReader(cam_name, url)
     reader.start()
     log.info("waiting for the first frame from %s ...", url)
@@ -157,16 +150,16 @@ def run_zone_setup(cam_name: str, url: str, specs: list, zones: dict, zones_path
 
     ed = ZoneEditor(specs, zones.get(cam_name, {}))
     win = f"SAFE-LRT zone setup {cam_name}"
-    viz.screen_size()                                 # before the window opens, see there
+    viz.screen_size()  # must be called before the window opens
     cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
-    # what is on the screen now, so that a mouse position can be converted to a camera pixel
+    # Used to convert the mouse position into the position in the video
     shown = {"shrink": 1.0, "scale": 1.0, "top": 0, "size": (0, 0), "buttons": []}
     mouse = {"cursor": None, "hover": None, "key": None}
 
     def on_mouse(event, x, y, flags, param):
         x, y = x / shown["shrink"], y / shown["shrink"]
         cx, cy = x / shown["scale"], (y - shown["top"]) / shown["scale"]
-        inside = 0 <= cx < shown["size"][0] and 0 <= cy < shown["size"][1]   # on the picture, not on a bar
+        inside = 0 <= cx < shown["size"][0] and 0 <= cy < shown["size"][1]  # the mouse is on the video and not on the bar
         mouse.update(cursor=(cx, cy) if inside else None, hover=(x, y))
         if event == cv2.EVENT_LBUTTONDOWN:
             if inside:
